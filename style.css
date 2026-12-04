@@ -155,6 +155,11 @@ main{min-width:0}
 
 .p-cover{padding:0;gap:0}
 .p-cover .cimg{height:200mm;overflow:hidden;background:var(--photo-bg)}
+/* «Enquadra la foto»: the same box shape as the cover photo (page width × 200mm), drag and pinch inside it */
+.crop{position:relative;width:min(100%,calc(52vh * 210 / 200));aspect-ratio:210/200;margin:0 auto;overflow:hidden;border-radius:10px;background:var(--photo-bg);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
+.crop.grab{cursor:grabbing}
+.crop img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;-webkit-user-drag:none}
+.crop::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);pointer-events:none}
 .p-cover .ct{padding:14mm 18mm 0;display:flex;flex-direction:column;gap:4mm}
 .p-cover h1{font-family:var(--f-display);font-weight:400;font-size:46pt;line-height:1;margin:0;text-wrap:balance}
 .p-cover .sub{font-family:var(--f-hand);font-size:24pt;color:var(--paper-clay);line-height:1.1}

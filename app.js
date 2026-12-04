@@ -459,6 +459,14 @@ function coverChapter() {
   return group !== 'all' ? data.entries.find(x => x.id === group && x.chapter) || null : null;
 }
 function photoById(pid) { if (!pid) return null; for (const x of data.entries) for (const p of x.photos || []) if (p.id === pid) return p; return null }
+/* cover photo framing («Enquadra la foto»): which part of the photo the cover box shows and how much it is zoomed.
+   Saved next to the cover choice (chapter.coverCrop / meta.coverCrop) with the photo it was made for, so another
+   photo starts centred and going back to the old one brings its framing back. x, y: 0–100 (%), z: 1 = fills the box */
+function coverCropOf(ch, pid) { const c = ch ? ch.coverCrop : data.meta.coverCrop; return c && c.pid === pid ? c : null }
+function cropStyle(c) {
+  if (!c) return ''; const x = Math.min(100, Math.max(0, +c.x || 0)), y = Math.min(100, Math.max(0, +c.y || 0)), z = Math.min(5, Math.max(1, +c.z || 1));
+  return `object-position:${x}% ${y}%;transform:scale(${z});transform-origin:${x}% ${y}%`;
+}
 function pageHTML(p, num, ents) {
   if (p.kind === 'cover') {
     const ch = coverChapter();
@@ -467,7 +475,7 @@ function pageHTML(p, num, ents) {
     if (dateKey(d[0]) > dateKey(d[d.length - 1])) d.reverse();
     const range = d.length > 1 ? `${d[0]} — ${d[d.length - 1]}` : (d[0] || '');
     const sub = printSel && !printSel.auto ? printSel.label : group !== 'all' ? (groupsOf(data.entries).find(g => g.key === group) || {}).title : data.meta.sub;
-    return `<div class="page p-cover ${first ? '' : 'noimg'}">${first ? `<div class="cimg">${imgTag(first)}</div>` : ''}
+    return `<div class="page p-cover ${first ? '' : 'noimg'}">${first ? `<div class="cimg">${imgTag(first).replace('<img', `<img style="${cropStyle(coverCropOf(ch, first.id))}"`)}</div>` : ''}
       <div class="ct"><h1>${esc(data.meta.title || DEFAULT_TITLE)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>
       ${range ? `<div class="range">${esc(range)}</div>` : ''}</div>`;
   }
@@ -661,7 +669,7 @@ function render() {
   pages.forEach((p, i) => { if (p.first && !pageNo.has(p.e.id)) pageNo.set(p.e.id, i) });
   { let ch = ''; for (const e of data.entries) { if (e.chapter) ch = e.title || ''; chOf.set(e.id, ch) } }
   book.innerHTML = pages.map((p, i) => {
-    const tools = p.kind === 'cover' ? `<button data-act="cover">Edita portada</button>` :
+    const tools = p.kind === 'cover' ? `${ents.some(e => (e.photos || []).length) ? '<button data-act="crop">Enquadra la foto</button>' : ''}<button data-act="cover">Edita portada</button>` :
       p.first ? `<button data-act="layout" data-id="${p.e.id}">Fotos</button><button data-act="edit" data-id="${p.e.id}">Edita</button>` : '';
     return `<div class="sheet ${p.kind === 'cover' ? 'cover' : ''}"${p.first ? ` data-eid="${p.e.id}"` : ''}><div class="tools">${tools}</div>${pageHTML(p, i, ents)}</div>`;
   }).join('');
@@ -1275,9 +1283,50 @@ function openCover() {
   openCard(`<h3>Portada</h3>
   <div class="fld"><label for="c-title">Títol</label><input type="text" id="c-title" value="${esc(data.meta.title || DEFAULT_TITLE)}"></div>
   <div class="fld"><label for="c-sub">Subtítol</label><input type="text" id="c-sub" value="${esc(data.meta.sub || '')}"></div>
+  ${book.querySelector('.p-cover .cimg img') ? `<div class="row"><button class="btn" data-act="crop">Mou i enquadra la foto</button></div>` : ''}
   <p>Per triar la foto de la portada, prem ★ en qualsevol foto del llibre (al mòbil, al botó «Fotos» de la pàgina). Cada any pot tenir la seva, i tot el llibre una altra. Si no en tries cap, és la primera foto. Quan tries un any, el subtítol és el nom del capítol.</p>
   ${(() => { const ch = coverChapter(), pid = ch ? ch.cover : data.meta.cover; return photoById(pid) ? `<div class="row"><button class="btn" data-act="covreset" data-ch="${ch ? esc(ch.id) : ''}">Torna a posar la primera foto${ch ? ` a «${esc(ch.title || 'Capítol')}»` : ''}</button></div>` : '' })()}
   <div class="actions"><button class="btn" data-act="close">Cancel·la</button><button class="btn primary" data-act="savecover">Desa</button></div>`);
+}
+/* «Enquadra la foto»: drag to move the cover photo, pinch (or the slider, or the mouse wheel) to zoom */
+let cropEd = null;
+function openCrop() {
+  const shown = book.querySelector('.p-cover .cimg img'); if (!shown) { toast('Aquesta portada encara no té foto.'); return }
+  const ch = coverChapter(), pid = shown.dataset.pid, c = coverCropOf(ch, pid);
+  cropEd = { pid, ch: ch ? ch.id : '', x: c ? +c.x : 50, y: c ? +c.y : 50, z: c ? +c.z || 1 : 1 };
+  openCard(`<h3>Enquadra la foto de portada</h3>
+  <p>Arrossega la foto per moure-la. Per fer-la més gran, obre dos dits sobre la foto o mou la barra «Mida».</p>
+  <div class="crop" id="crop"><img alt="Foto de portada"></div>
+  <div class="fld"><label for="crop-z">Mida</label><input type="range" id="crop-z" min="1" max="4" step="0.01"></div>
+  <div class="actions"><span class="left"><button class="btn" data-act="cropreset">Torna-la al centre</button></span><button class="btn" data-act="close">Cancel·la</button><button class="btn primary" data-act="cropsave">Desa</button></div>`);
+  const box = $('#crop'), img = box.querySelector('img'), rng = $('#crop-z');
+  photoURL(pid).then(u => { img.src = u }).catch(() => {});
+  const clamp = v => Math.min(100, Math.max(0, v));
+  /* how far the (zoomed) photo sticks out of the box: dragging by that many pixels goes from one edge to the other */
+  const over = () => {
+    const B = box.getBoundingClientRect(), nw = img.naturalWidth || 1, nh = img.naturalHeight || 1, s = Math.max(B.width / nw, B.height / nh);
+    return { ox: nw * s * cropEd.z - B.width, oy: nh * s * cropEd.z - B.height };
+  };
+  const pan = (dx, dy) => { const o = over(); if (o.ox > .5) cropEd.x = clamp(cropEd.x - dx / o.ox * 100); if (o.oy > .5) cropEd.y = clamp(cropEd.y - dy / o.oy * 100) };
+  const zoom = z => { cropEd.z = Math.min(4, Math.max(1, z)) };
+  const draw = cropEd.draw = () => { img.style.cssText = cropStyle(cropEd); rng.value = cropEd.z };
+  const pts = new Map();
+  box.onpointerdown = ev => { ev.preventDefault(); try { box.setPointerCapture(ev.pointerId) } catch (e) {} pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); box.classList.add('grab') };
+  box.onpointermove = ev => {
+    const prev = pts.get(ev.pointerId); if (!prev) return; const cur = { x: ev.clientX, y: ev.clientY };
+    if (pts.size === 1) pan(cur.x - prev.x, cur.y - prev.y);
+    else {
+      const o = [...pts].find(([k]) => k !== ev.pointerId)[1], d0 = Math.hypot(prev.x - o.x, prev.y - o.y), d1 = Math.hypot(cur.x - o.x, cur.y - o.y);
+      if (d0 > 4) zoom(cropEd.z * d1 / d0); pan((cur.x - prev.x) / 2, (cur.y - prev.y) / 2);
+    }
+    pts.set(ev.pointerId, cur); draw();
+  };
+  box.onpointerup = box.onpointercancel = ev => { pts.delete(ev.pointerId); if (!pts.size) box.classList.remove('grab') };
+  box.onwheel = ev => { ev.preventDefault(); zoom(cropEd.z * Math.exp(-ev.deltaY / 500)); draw() };
+  /* iPhone: don't let a pinch on the photo zoom the whole page */
+  box.addEventListener('gesturestart', ev => ev.preventDefault());
+  rng.oninput = () => { zoom(+rng.value); draw() };
+  draw();
 }
 function openShare() {
   openCard(`<h3>Comparteix el diari</h3>
@@ -1489,6 +1538,13 @@ document.addEventListener('click', async ev => {
     else if (a === 'backupall') backupPending(true);
     else if (a === 'variant' && e) { const id = e.id; e.variant = e.variant ? 0 : 1; render(); await mutate(d => { const x = d.entries.find(y => y.id === id); if (x) x.variant = e.variant }) }
     else if (a === 'cover') openCover();
+    else if (a === 'crop') openCrop();
+    else if (a === 'cropreset' && cropEd) { cropEd.x = cropEd.y = 50; cropEd.z = 1; cropEd.draw() }
+    else if (a === 'cropsave' && cropEd) {
+      const c = cropEd, crop = { pid: c.pid, x: Math.round(c.x * 10) / 10, y: Math.round(c.y * 10) / 10, z: Math.round(c.z * 100) / 100 }; cropEd = null;
+      busy('Desant'); await mutate(d => { const t = c.ch ? d.entries.find(x => x.id === c.ch) : (d.meta = d.meta || {}); if (t) t.coverCrop = crop });
+      closeCard(); render(); toast('Fet: la portada queda enquadrada així', 4000);
+    }
     else if (a === 'themes') openThemes();
     else if (a === 'pickt') pickTheme(b.dataset.k);
     else if (a === 'savecover') { const t = $('#c-title').value.trim() || DEFAULT_TITLE, s = $('#c-sub').value.trim(); busy('Desant'); await mutate(d => { d.meta = Object.assign(d.meta || {}, { title: t, sub: s }) }); closeCard(); render() }
