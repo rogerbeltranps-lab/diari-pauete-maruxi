@@ -154,7 +154,7 @@ main{min-width:0}
 .p-chapter .pn{margin-top:0;position:absolute;bottom:12mm;left:0;right:0;text-align:center}
 
 .p-cover{padding:0;gap:0}
-.p-cover .cimg{height:200mm;overflow:hidden;background:var(--photo-bg)}
+.p-cover .cimg{position:relative;height:200mm;overflow:hidden;background:var(--photo-bg)}
 /* «Enquadra la foto»: the same box shape as the cover photo (page width × 200mm), drag and pinch inside it */
 .crop{position:relative;width:min(100%,calc(52vh * 210 / 200));aspect-ratio:210/200;margin:0 auto;overflow:hidden;border-radius:10px;background:var(--photo-bg);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
 .crop.grab{cursor:grabbing}

@@ -461,11 +461,17 @@ function coverChapter() {
 function photoById(pid) { if (!pid) return null; for (const x of data.entries) for (const p of x.photos || []) if (p.id === pid) return p; return null }
 /* cover photo framing («Enquadra la foto»): which part of the photo the cover box shows and how much it is zoomed.
    Saved next to the cover choice (chapter.coverCrop / meta.coverCrop) with the photo it was made for, so another
-   photo starts centred and going back to the old one brings its framing back. x, y: 0–100 (%), z: 1 = fills the box */
+   photo starts centred and going back to the old one brings its framing back. x, y: 0–100 (%), z: 1 = fills the box,
+   below 1 the whole photo gets smaller and the rest of the box is plain background */
 function coverCropOf(ch, pid) { const c = ch ? ch.coverCrop : data.meta.coverCrop; return c && c.pid === pid ? c : null }
-function cropStyle(c) {
-  if (!c) return ''; const x = Math.min(100, Math.max(0, +c.x || 0)), y = Math.min(100, Math.max(0, +c.y || 0)), z = Math.min(5, Math.max(1, +c.z || 1));
-  return `object-position:${x}% ${y}%;transform:scale(${z});transform-origin:${x}% ${y}%`;
+const COVER_AR = 210 / 200; // .p-cover .cimg: page width × 200mm
+/* the photo is placed by hand inside the cover box: its size (% of the box) is the size that just fills the box
+   times z, and x/y say where the spare room (or the part that sticks out) goes, like object-position */
+function cropStyle(c, p) {
+  if (!c) return ''; const x = Math.min(100, Math.max(0, +c.x || 0)), y = Math.min(100, Math.max(0, +c.y || 0)), z = Math.min(5, Math.max(.3, +c.z || 1));
+  if (!(p && p.w && p.h)) return `object-position:${x}% ${y}%;transform:scale(${z});transform-origin:${x}% ${y}%`;
+  const a = p.w / p.h, w = z * Math.max(1, a / COVER_AR) * 100, h = z * Math.max(1, COVER_AR / a) * 100;
+  return `position:absolute;max-width:none;width:${w}%;height:${h}%;left:${(x / 100 * (100 - w)).toFixed(3)}%;top:${(y / 100 * (100 - h)).toFixed(3)}%`;
 }
 function pageHTML(p, num, ents) {
   if (p.kind === 'cover') {
@@ -475,7 +481,7 @@ function pageHTML(p, num, ents) {
     if (dateKey(d[0]) > dateKey(d[d.length - 1])) d.reverse();
     const range = d.length > 1 ? `${d[0]} — ${d[d.length - 1]}` : (d[0] || '');
     const sub = printSel && !printSel.auto ? printSel.label : group !== 'all' ? (groupsOf(data.entries).find(g => g.key === group) || {}).title : data.meta.sub;
-    return `<div class="page p-cover ${first ? '' : 'noimg'}">${first ? `<div class="cimg">${imgTag(first).replace('<img', `<img style="${cropStyle(coverCropOf(ch, first.id))}"`)}</div>` : ''}
+    return `<div class="page p-cover ${first ? '' : 'noimg'}">${first ? `<div class="cimg">${imgTag(first).replace('<img', `<img style="${cropStyle(coverCropOf(ch, first.id), first)}"`)}</div>` : ''}
       <div class="ct"><h1>${esc(data.meta.title || DEFAULT_TITLE)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>
       ${range ? `<div class="range">${esc(range)}</div>` : ''}</div>`;
   }
@@ -1295,21 +1301,22 @@ function openCrop() {
   const ch = coverChapter(), pid = shown.dataset.pid, c = coverCropOf(ch, pid);
   cropEd = { pid, ch: ch ? ch.id : '', x: c ? +c.x : 50, y: c ? +c.y : 50, z: c ? +c.z || 1 : 1 };
   openCard(`<h3>Enquadra la foto de portada</h3>
-  <p>Arrossega la foto per moure-la. Per fer-la més gran, obre dos dits sobre la foto o mou la barra «Mida».</p>
+  <p>Arrossega la foto per moure-la. Per fer-la més gran o més petita, obre o tanca dos dits sobre la foto, o mou la barra «Mida».</p>
   <div class="crop" id="crop"><img alt="Foto de portada"></div>
-  <div class="fld"><label for="crop-z">Mida</label><input type="range" id="crop-z" min="1" max="4" step="0.01"></div>
+  <div class="fld"><label for="crop-z">Mida</label><input type="range" id="crop-z" min="0.3" max="4" step="0.01"></div>
   <div class="actions"><span class="left"><button class="btn" data-act="cropreset">Torna-la al centre</button></span><button class="btn" data-act="close">Cancel·la</button><button class="btn primary" data-act="cropsave">Desa</button></div>`);
-  const box = $('#crop'), img = box.querySelector('img'), rng = $('#crop-z');
+  const box = $('#crop'), img = box.querySelector('img'), rng = $('#crop-z'), ph = photoById(pid) || {};
   photoURL(pid).then(u => { img.src = u }).catch(() => {});
   const clamp = v => Math.min(100, Math.max(0, v));
-  /* how far the (zoomed) photo sticks out of the box: dragging by that many pixels goes from one edge to the other */
+  /* how far the (zoomed) photo sticks out of the box, or falls short of it when it is smaller (negative):
+     dragging by that many pixels takes it from one side to the other */
   const over = () => {
-    const B = box.getBoundingClientRect(), nw = img.naturalWidth || 1, nh = img.naturalHeight || 1, s = Math.max(B.width / nw, B.height / nh);
+    const B = box.getBoundingClientRect(), nw = ph.w || img.naturalWidth || 1, nh = ph.h || img.naturalHeight || 1, s = Math.max(B.width / nw, B.height / nh);
     return { ox: nw * s * cropEd.z - B.width, oy: nh * s * cropEd.z - B.height };
   };
-  const pan = (dx, dy) => { const o = over(); if (o.ox > .5) cropEd.x = clamp(cropEd.x - dx / o.ox * 100); if (o.oy > .5) cropEd.y = clamp(cropEd.y - dy / o.oy * 100) };
-  const zoom = z => { cropEd.z = Math.min(4, Math.max(1, z)) };
-  const draw = cropEd.draw = () => { img.style.cssText = cropStyle(cropEd); rng.value = cropEd.z };
+  const pan = (dx, dy) => { const o = over(); if (Math.abs(o.ox) > .5) cropEd.x = clamp(cropEd.x - dx / o.ox * 100); if (Math.abs(o.oy) > .5) cropEd.y = clamp(cropEd.y - dy / o.oy * 100) };
+  const zoom = z => { cropEd.z = Math.min(4, Math.max(.3, z)) };
+  const draw = cropEd.draw = () => { img.style.cssText = cropStyle(cropEd, ph); rng.value = cropEd.z };
   const pts = new Map();
   box.onpointerdown = ev => { ev.preventDefault(); try { box.setPointerCapture(ev.pointerId) } catch (e) {} pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); box.classList.add('grab') };
   box.onpointermove = ev => {
