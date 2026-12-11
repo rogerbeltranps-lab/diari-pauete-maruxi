@@ -414,7 +414,52 @@ function groups(list, max) {
   if (!list.length) return []; const g = Math.ceil(list.length / max), base = Math.floor(list.length / g), extra = list.length % g;
   const out = []; let i = 0; for (let k = 0; k < g; k++) { const s = base + (k < extra ? 1 : 0); out.push(list.slice(i, i + s)); i += s } return out;
 }
+/* order chosen by hand in «Previsualitza» (e.flow): a string like "tpptp", one letter per piece in reading order,
+   t = the next paragraph of e.paras, p = the next photo of e.photos. Text and photos keep their own arrays (so
+   everything else keeps working); anything the string doesn't cover (added later) goes at the end */
+function flowItems(e) {
+  const ps = e.paras || [], ph = e.photos || [], out = []; let i = 0, j = 0;
+  for (const c of e.flow || '') { if (c === 't' && i < ps.length) out.push({ t: ps[i++] }); else if (c === 'p' && j < ph.length) out.push({ p: ph[j++] }) }
+  while (i < ps.length) out.push({ t: ps[i++] }); while (j < ph.length) out.push({ p: ph[j++] });
+  return out;
+}
+const flowPattern = e => flowItems(e).map(x => x.t != null ? 't' : 'p').join('');
+const hasFlow = e => !e.chapter && typeof e.flow === 'string';
+/* pages in her order: fill each page from the top; a page holds at most one group of photos, with text before
+   and/or after it. Room is counted in pages: a full page of text is ~3300 characters, a group of photos ~half a page */
+function flowPages(e) {
+  const segs = [];
+  for (const it of flowItems(e)) { const k = it.t != null ? 't' : 'p', v = k === 't' ? it.t : it.p, l = segs[segs.length - 1]; if (l && l.k === k) l.v.push(v); else segs.push({ k, v: [v] }) }
+  const lay = e.lay || {}, gmax = lay.per || (lay.size === 'l' ? 2 : 4), CH = 3300, pages = [];
+  let cur; const open = () => { cur = { kind: 'flow', e, items: [], first: !pages.length, room: pages.length ? 1 : .92, ph: false, chars: 0 }; pages.push(cur) };
+  open();
+  for (const s of segs) {
+    if (s.k === 't') {
+      let paras = s.v;
+      while (paras.length) {
+        const n = paras.reduce((a, p) => a + p.length, 0);
+        if (n / CH <= cur.room) { cur.items.push({ t: paras }); cur.room -= n / CH; cur.chars += n; break }
+        const cap = Math.floor(cur.room * CH);
+        if (cap < 400) { open(); continue }
+        const [head, ...rest] = chunkParas(paras, cap, CH);
+        cur.items.push({ t: head }); cur.chars += head.reduce((a, p) => a + p.length, 0); cur.room = 0;
+        paras = rest.flat(); open();
+      }
+    } else {
+      let photos = s.v;
+      while (photos.length) {
+        const max = cur.ph ? 0 : Math.min(gmax, cur.chars < 350 ? 4 : cur.chars < 800 ? 3 : cur.chars < 1700 ? 2 : 0);
+        if (!max || cur.room < .4) { open(); continue }
+        const take = cur.items.length ? Math.min(max, photos.length) : groups(photos, max)[0].length;
+        cur.items.push({ p: photos.slice(0, take) }); cur.ph = true; cur.room -= take > 2 ? .55 : .45;
+        photos = photos.slice(take); if (photos.length) open();
+      }
+    }
+  }
+  return pages.filter(p => p.items.length || p.first);
+}
 function entryPages(e) {
+  if (hasFlow(e)) return flowPages(e);
   const ph = e.photos || [], c = chars(e), pages = [];
   if (e.chapter) {
     const k = c > 600 ? 1 : 2;
@@ -496,6 +541,11 @@ function pageHTML(p, num, ents) {
   if (p.kind === 'entry') return `<div class="page p-entry ${side} ${p.photos.length ? '' : 'p-text'} v${v}${lc}">${run}
       <div class="eh">${e.date ? `<div class="date">${esc(e.date)}</div>` : ''}${e.title ? `<h2>${esc(e.title)}</h2>` : ''}</div>
       ${p.paras.length ? txt(p.paras) : ''}${p.photos.length ? gridHTML(p.photos, v) : ''}${pn}</div>`;
+  if (p.kind === 'flow') {
+    const head = p.first ? `<div class="eh">${e.date ? `<div class="date">${esc(e.date)}</div>` : ''}${e.title ? `<h2>${esc(e.title)}</h2>` : ''}</div>` : `<div class="rh">${esc(e.date || e.title)} · continua</div>`;
+    const body = p.items.map((it, k) => it.t ? `<div class="txt${p.first && !k ? ' drop' : ''}">${it.t.map(t => `<p>${esc(t)}</p>`).join('')}</div>` : gridHTML(it.p, v)).join('');
+    return `<div class="page p-flow ${side}${p.items.some(it => it.p) ? '' : ' p-text'}${lc}">${run}${head}${body}${pn}</div>`;
+  }
   if (p.kind === 'text') return `<div class="page p-text ${side}">${run}<div class="rh">${esc(e.date || e.title)} · continua</div>${txt(p.paras)}${pn}</div>`;
   return `<div class="page p-gallery ${side}${lc}">${run}<div class="rh">${esc(e.date || e.title)}</div>${gridHTML(p.photos, (v + num) % 2)}${pn}</div>`;
 }
@@ -685,8 +735,8 @@ function render() {
 }
 /* whole photos, no cropping: try every way of putting the photos in rows, keep the one that fills the box the most */
 function rowsOf(n) { if (!n) return [[]]; const out = []; for (let k = 1; k <= n; k++) for (const r of rowsOf(n - k)) out.push([k, ...r]); return out }
-function fitPhotos() {
-  (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => book.querySelectorAll('.page:not(.fit-cover):not(.fit-contain) .ph').forEach(ph => {
+function fitPhotos(root = book) {
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => root.querySelectorAll('.page:not(.fit-cover):not(.fit-contain) .ph').forEach(ph => {
     const figs = [...ph.querySelectorAll('figure')], r = figs.map(f => +f.dataset.r || 1);
     const W = ph.clientWidth, H = ph.clientHeight, gap = 3 * 96 / 25.4; if (!W || !H) return;
     let best = null;
@@ -703,9 +753,9 @@ function fitPhotos() {
 }
 function scale() { const s = book.querySelector('.sheet'); if (s) book.style.setProperty('--s', s.clientWidth / (210 * 96 / 25.4)) }
 new ResizeObserver(scale).observe(book);
-function fitText() {
+function fitText(root = book) {
   (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
-    book.querySelectorAll('.txt').forEach(el => { let fs = 11.5; el.style.fontSize = ''; while (el.scrollHeight > el.clientHeight + 1 && fs > 8.5) { fs -= .25; el.style.fontSize = fs + 'pt' } });
+    root.querySelectorAll('.txt').forEach(el => { let fs = 11.5; el.style.fontSize = ''; while (el.scrollHeight > el.clientHeight + 1 && fs > 8.5) { fs -= .25; el.style.fontSize = fs + 'pt' } });
   });
 }
 
@@ -993,7 +1043,7 @@ function editorHTML(e, draft, cover) {
   const title = draft ? draft.title : e ? e.title : '';
   const text = draft ? draft.text : e ? e.paras.join('\n\n') : '';
   const idx = e ? data.entries.indexOf(e) : -1;
-  return `<h3>${cover ? `Any nou: ${esc(e.title)}` : e ? (e.chapter ? 'Edita el capítol' : "Edita l'entrada") : 'Nova entrada'}</h3>
+  return `<div id="ed-main"><h3>${cover ? `Any nou: ${esc(e.title)}` : e ? (e.chapter ? 'Edita el capítol' : "Edita l'entrada") : 'Nova entrada'}</h3>
   ${cover ? `<p>L'entrada s'ha desat. És la primera d'aquest any, així que he començat el capítol «${esc(e.title)}». Tria una foto de portada per al capítol (i, si vols, unes línies).</p>` : ''}
   ${e && e.chapter ? '' : `<div class="row"><div class="fld"><label for="f-date">Data</label><input type="text" id="f-date" value="${esc(date)}"></div>
     <div class="fld" style="flex:0 1 170px"><label for="f-pick">Tria al calendari</label><input type="date" id="f-pick"></div></div>`}
@@ -1005,7 +1055,8 @@ function editorHTML(e, draft, cover) {
   ${e ? '' : `<label class="chk"><input type="checkbox" id="f-chapter"> És l'inici d'un capítol nou (per exemple, un any)</label>`}
   ${e && e.chapter && /^[\w-]{20,}:/.test(e.src || '') ? `<div class="fld"><label>Google Docs</label><p class="hint">Si aquest capítol s'ha importat malament (per exemple, les fotos separades del text), es pot tornar a importar de la pestanya «${esc(e.title)}». Substitueix totes les entrades del capítol que venen del Google Docs.</p><div class="row"><button class="btn" data-act="reimport" data-id="${e.id}">Torna a importar aquest capítol</button></div></div>` : ''}
   <div class="actions"><div class="left">${e ? `<button class="btn danger" data-act="del">Esborra</button>${idx > 0 ? `<button class="btn" data-act="merge">Uneix amb l'anterior</button>` : ''}` : ''}</div>
-    <button class="btn" data-act="close">Cancel·la</button><button class="btn primary" data-act="save">Desa</button></div>`;
+    <button class="btn" data-act="close">Cancel·la</button>${e && e.chapter ? '' : '<button class="btn" data-act="preview">Previsualitza</button>'}<button class="btn primary" data-act="save">Desa</button></div></div>
+  <div id="ed-prev" hidden></div>`;
 }
 /* photo size on the page: g = gran (fills its space), m = mitjana, p = petita */
 const SIZES = { g: 'Gran', m: 'Mitjana', p: 'Petita' }, NEXT_SIZE = { g: 'm', m: 'p', p: 'g' };
@@ -1019,7 +1070,7 @@ function drawThumbs() {
 }
 function openEditor(e, draft, cover) {
   try { ensureToken(1500) } catch (err) { return }
-  edit = { id: e ? e.id : null, photos: e ? (e.photos || []).map(p => ({ ...p })) : [], removed: [] };
+  edit = { id: e ? e.id : null, photos: e ? (e.photos || []).map(p => ({ ...p })) : [], removed: [], flow: e && hasFlow(e) ? e.flow : null, e };
   openCard(editorHTML(e, draft, cover)); drawThumbs();
   const pick = $('#f-pick'); if (pick) pick.onchange = ev => { if (ev.target.value) $('#f-date').value = fmtDate(ev.target.value) };
   const addFiles = async files => {
@@ -1034,6 +1085,79 @@ function openEditor(e, draft, cover) {
   card.ondragleave = ev => { if (!card.contains(ev.relatedTarget)) hi(false) };
   card.ondrop = ev => { ev.preventDefault(); hi(false); if (edit) addFiles([...ev.dataTransfer.files].filter(f => /^image\//.test(f.type) || /\.(heic|heif)$/i.test(f.name))) };
 }
+/* «Previsualitza»: before saving, see the entry as it will be in the book and put the paragraphs and photos in the
+   order she wants by dragging them with a finger (the ≡ handle). The order is kept in edit.flow and saved with the entry */
+function pvEntry() {
+  const paras = $('#f-text').value.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean), dateEl = $('#f-date');
+  const photos = edit.photos.map((p, k) => p.tmp ? { ...p, id: 'tmp-' + k } : p);
+  return { id: 'pv', date: dateEl ? dateEl.value.trim() : '', title: $('#f-title').value.trim(), paras, photos, flow: edit.flow || '', lay: edit.e && edit.e.lay, variant: edit.e ? edit.e.variant || 0 : 0 };
+}
+function openPreview() {
+  if (!edit || !$('#ed-prev')) return;
+  const x = pvEntry(); if (!x.paras.length && !x.photos.length) { toast('Encara no hi ha text ni fotos per ordenar.'); return }
+  $('#ed-main').hidden = true; $('#ed-prev').hidden = false;
+  $('#ed-prev').innerHTML = `<h3>Previsualització</h3>
+    <p>Per canviar l'ordre, posa el dit a <b class="pv-ico">≡</b> i arrossega el text o la foto amunt o avall. Cada paràgraf es mou sol: per partir un text en dos, a «Torna a escriure» deixa-hi una línia en blanc.</p>
+    <div class="pv-list" id="pv-list"></div>
+    <div class="fld"><label>Com quedarà al llibre</label><div class="pvbook" id="pv-book"></div></div>
+    <div class="actions"><span class="left"><button class="btn" data-act="pvback">‹ Torna a escriure</button></span><button class="btn primary" data-act="save">Desa</button></div>`;
+  drawPreview(); ov.scrollTop = 0;
+}
+function closePreview() { $('#ed-prev').hidden = true; $('#ed-prev').innerHTML = ''; $('#ed-main').hidden = false; drawThumbs(); ov.scrollTop = 0 }
+const pvSrc = (img, p) => { if (p.tmp) { img.onload = () => img.classList.add('ok'); img.src = p.url } else loadImg(img) };
+function drawPreview() {
+  const x = pvEntry(), items = flowItems(x), list = $('#pv-list'); if (!list) return;
+  list.innerHTML = items.map((it, k) => `<div class="pv-it ${it.t != null ? 'pv-t' : 'pv-p'}" data-k="${k}">${it.t != null
+    ? `<div class="pv-body">${esc(it.t)}</div>` : `<div class="pv-body"><img data-pid="${esc(it.p.id)}" alt="Foto"></div>`}<div class="pv-h" aria-label="Arrossega per moure">≡</div></div>`).join('');
+  list.querySelectorAll('img[data-pid]').forEach(img => pvSrc(img, x.photos.find(p => p.id === img.dataset.pid) || {}));
+  list.pvItems = items;
+  drawPvBook(x);
+}
+function drawPvBook(x) {
+  const box = $('#pv-book'); if (!box) return;
+  const pages = flowPages(x);
+  box.innerHTML = pages.map((p, i) => `<div class="sheet">${pageHTML(p, i + 1, [x])}</div>`).join('');
+  const s = box.querySelector('.sheet'); if (s) box.style.setProperty('--s', s.clientWidth / (210 * 96 / 25.4));
+  box.querySelectorAll('img[data-pid]').forEach(img => pvSrc(img, x.photos.find(p => p.id === img.dataset.pid) || {}));
+  fitText(box); fitPhotos(box);
+}
+/* the new order of the list → the text box (paragraphs in order), the photos (in order) and the t/p pattern */
+function pvApply(order) {
+  const list = $('#pv-list'), items = order.map(k => list.pvItems[k]);
+  $('#f-text').value = items.filter(it => it.t != null).map(it => it.t).join('\n\n');
+  const byId = new Map(edit.photos.map((p, k) => [p.tmp ? 'tmp-' + k : p.id, p]));
+  edit.photos = items.filter(it => it.p).map(it => byId.get(it.p.id));
+  edit.flow = items.map(it => it.t != null ? 't' : 'p').join('');
+  saveDraft(); drawPreview();
+}
+/* dragging: the piece follows the finger; when its middle passes the middle of the next one, they swap places.
+   Near the top or bottom of the screen the list scrolls by itself */
+document.addEventListener('pointerdown', ev => {
+  const h = ev.target.closest && ev.target.closest('.pv-h'); if (!h) return;
+  const it = h.closest('.pv-it'), list = it.parentNode; ev.preventDefault();
+  try { h.setPointerCapture(ev.pointerId) } catch (e) {}
+  let y0 = ev.clientY + ov.scrollTop, lastY = ev.clientY, raf = 0, moved = false;
+  it.classList.add('drag'); list.classList.add('dragging');
+  const place = () => {
+    const y = lastY + ov.scrollTop; let dy = y - y0;
+    it.style.transform = `translateY(${dy}px)`;
+    const r = it.getBoundingClientRect(), mid = r.top + r.height / 2, nx = it.nextElementSibling, pv = it.previousElementSibling;
+    const swap = (other, before) => { const top0 = it.offsetTop; if (before) list.insertBefore(it, other); else list.insertBefore(other, it); y0 += it.offsetTop - top0; moved = true; it.style.transform = `translateY(${y - y0}px)` };
+    if (nx) { const b = nx.getBoundingClientRect(); if (mid > b.top + b.height / 2) swap(nx, false) }
+    if (pv) { const b = pv.getBoundingClientRect(); if (mid < b.top + b.height / 2) swap(pv, true) }
+  };
+  const tick = () => { raf = 0; const H = window.innerHeight, edge = 70; let v = 0;
+    if (lastY < edge) v = -Math.ceil((edge - lastY) / 6); else if (lastY > H - edge) v = Math.ceil((lastY - (H - edge)) / 6);
+    if (v) { const before = ov.scrollTop; ov.scrollTop += v; if (ov.scrollTop !== before) { place(); raf = requestAnimationFrame(tick) } } };
+  const move = e => { if (e.pointerId !== ev.pointerId) return; e.preventDefault(); lastY = e.clientY; place(); if (!raf) raf = requestAnimationFrame(tick) };
+  const up = e => {
+    if (e.pointerId !== ev.pointerId) return;
+    h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
+    if (raf) cancelAnimationFrame(raf); it.style.transform = ''; it.classList.remove('drag'); list.classList.remove('dragging');
+    if (moved) pvApply([...list.children].map(c => +c.dataset.k));
+  };
+  h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+});
 /* Google Photos Picker: a Google window where she ticks photos, and they come straight into the editor, no downloading.
    The first time, Google asks for permission to see the photos she picks (a trip to Google and back; the text is kept as a draft). */
 let gpRun = 0;
@@ -1105,6 +1229,7 @@ async function saveEditor() {
   const paras = $('#f-text').value.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
   const dateEl = $('#f-date'), chEl = $('#f-chapter'), where = $('#f-where') ? $('#f-where').value : '';
   const fields = { date: dateEl ? dateEl.value.trim() : '', title: $('#f-title').value.trim(), paras, mt: Date.now() };
+  if (edit.flow != null && !(chEl && chEl.checked) && !(edit.e && edit.e.chapter)) fields.flow = flowPattern({ paras, photos: edit.photos, flow: edit.flow });
   if (!fields.date && !fields.title && !paras.length && !edit.photos.length) { toast("L'entrada està buida."); return }
   const ed = edit; saveDraft();
   try {
@@ -1599,9 +1724,12 @@ document.addEventListener('click', async ev => {
       if (old) for (const p of old.photos || []) await trashFile(p.id);
       ls.del('diari.draft'); closeCard(); render(); toast('Entrada esborrada');
     }
+    else if (a === 'preview') openPreview();
+    else if (a === 'pvback') closePreview();
     else if (a === 'merge') {
       const id = edit.id; busy('Unint');
       await mutate(d => { const i = d.entries.findIndex(x => x.id === id); if (i < 1) return; const cur = d.entries[i], prev = d.entries[i - 1];
+        if (hasFlow(prev) || hasFlow(cur)) prev.flow = flowPattern(prev) + 't'.repeat((cur.title ? 1 : 0) + (cur.date && cur.date !== prev.date ? 1 : 0)) + flowPattern(cur);
         prev.paras.push(...(cur.title ? [cur.title] : []), ...(cur.date && cur.date !== prev.date ? [cur.date] : []), ...cur.paras); prev.photos = (prev.photos || []).concat(cur.photos || []); d.entries.splice(i, 1) });
       closeCard(); render(); toast('Entrades unides');
     }
