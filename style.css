@@ -304,3 +304,21 @@ a.btn{color:var(--ink)}
 .p-entry.v1 .ph.adj{justify-content:flex-end}
 .ph-row{display:flex;gap:3mm;justify-content:center}
 .ph.adj figure{flex:none}
+
+/* ---- entries in an order chosen by hand («Previsualitza»): text and photos in her order ---- */
+.p-flow .txt.drop p:first-child::first-letter{font-family:var(--f-display);float:left;font-size:3.4em;line-height:.8;padding:.05em .09em 0 0;color:var(--paper-clay)}
+.p-flow .ph.adj{justify-content:center}
+.pv-list{display:flex;flex-direction:column;gap:8px}
+.pv-it{display:flex;align-items:stretch;gap:0;background:var(--paper);border:1px solid var(--line);border-radius:12px;overflow:hidden;position:relative}
+.pv-body{flex:1;min-width:0;padding:10px 12px;font-family:var(--f-body);font-size:15px;line-height:1.45;color:var(--ink);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
+.pv-p .pv-body{padding:6px;display:block}
+.pv-p img{display:block;height:110px;max-width:100%;object-fit:contain;border-radius:8px;opacity:0;transition:opacity .2s}
+.pv-p img.ok{opacity:1}
+.pv-h{flex:none;width:54px;display:flex;align-items:center;justify-content:center;font-size:26px;color:var(--muted);background:var(--desk);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.pv-it.drag{z-index:5;box-shadow:0 10px 26px rgba(43,38,33,.3);border-color:var(--accent)}
+.pv-it.drag .pv-h{background:var(--accent);color:var(--accent-ink,#fff);cursor:grabbing}
+.pv-list.dragging{-webkit-user-select:none;user-select:none}
+.pv-ico{display:inline-block;padding:0 6px;border-radius:6px;background:var(--desk);color:var(--ink)}
+.pvbook{display:flex;flex-direction:column;gap:14px;--s:.45}
+.pvbook .sheet{max-width:420px;margin:0 auto;pointer-events:none}
+.pvbook .phc,.pvbook .tools{display:none}
